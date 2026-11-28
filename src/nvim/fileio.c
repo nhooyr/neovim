@@ -304,6 +304,8 @@ int readfile(char *fname, char *sfname, linenr_T from, linenr_T lines_to_skip,
   old_b_ffname = curbuf->b_ffname;
   using_b_ffname = (fname == curbuf->b_ffname) || (sfname == curbuf->b_ffname);
   using_b_fname = (fname == curbuf->b_fname) || (sfname == curbuf->b_fname);
+  // A SwapExists message can re-shorten b_fname. Check the full name in that case.
+  bool using_bufname = using_b_ffname || using_b_fname;
   // Continue with a copy of `b_fname`. Compare by content: a CWD round trip (e.g. ctx_switch enters
   // a :bcd dir) may reallocate `b_fname`.
   if (curbuf->b_fname != NULL) {
@@ -508,12 +510,7 @@ int readfile(char *fname, char *sfname, linenr_T from, linenr_T lines_to_skip,
       // "nofile" or "nowrite" buffer type.
       if (!bt_dontwrite(curbuf)) {
         check_need_swap(newfile);
-        // SwapExists autocommand may mess things up
-        if (curbuf != old_curbuf
-            || (using_b_ffname
-                && (old_b_ffname != curbuf->b_ffname))
-            || (using_b_fname
-                && !strequal(old_b_fname, curbuf->b_fname))) {
+        if (curbuf != old_curbuf || (using_bufname && old_b_ffname != curbuf->b_ffname)) {
           emsg(_(e_auchangedbuf));
           goto theend;
         }
@@ -583,14 +580,20 @@ int readfile(char *fname, char *sfname, linenr_T from, linenr_T lines_to_skip,
   if (!bt_dontwrite(curbuf)) {
     check_need_swap(newfile);
     if (!read_stdin
-        && (curbuf != old_curbuf
-            || (using_b_ffname && (old_b_ffname != curbuf->b_ffname))
-            || (using_b_fname && !strequal(old_b_fname, curbuf->b_fname)))) {
+        && (curbuf != old_curbuf || (using_bufname && old_b_ffname != curbuf->b_ffname))) {
       emsg(_(e_auchangedbuf));
       if (!read_buffer) {
         close(fd);
       }
       goto theend;
+    }
+    if (!read_stdin && using_b_fname && !strequal(old_b_fname, curbuf->b_fname)) {
+      // Use the shortened name as the baseline for the *ReadPre checks.
+      char *prev_b_fname = old_b_fname;
+      old_b_fname = xstrdup(curbuf->b_fname);
+      fname = fname == prev_b_fname ? old_b_fname : fname;
+      sfname = sfname == prev_b_fname ? old_b_fname : sfname;
+      xfree(prev_b_fname);
     }
 #ifdef UNIX
     // Set swap file protection bits after creating it.
